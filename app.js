@@ -1266,6 +1266,25 @@
   }
 
   function freeReplace(source, corpus) {
+    const sourceClauses = freeClauses(source).map(function (s) { return s.trim(); }).filter(Boolean);
+    const donorClauses = [];
+    corpus.forEach(function (c) {
+      if (c.text === source) return;
+      freeClauses(c.text).forEach(function (u) {
+        const clean = u.replace(/[，。！？；：,.!?;:]+$/g, '').trim();
+        if (clean.length >= 2 && clean.length <= 18 && !/[“”":：]/.test(u)) donorClauses.push(clean);
+      });
+    });
+    if (sourceClauses.length >= 2 && donorClauses.length) {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const k = 1 + Math.floor(Math.random() * (sourceClauses.length - 1));
+        const prefix = sourceClauses.slice(0, k).join('').trim();
+        if (!prefix || /[“”":：]$/.test(prefix)) continue;
+        const donorClause = freePick(donorClauses);
+        const out = prefix + donorClause;
+        if (out !== source && freeCleanEnd(out).length >= 4) return freeAddFinal(out);
+      }
+    }
     const toks = freeTokens(source);
     const wordIdx = [];
     toks.forEach(function (x, i) {
@@ -1297,7 +1316,8 @@
       donorToks.forEach(function (x, i) {
         if (x.word && /[\u4e00-\u9fff]/.test(x.t)) donorWords.push(i);
       });
-      const donorLong = donorWords.filter(function (i) { return donorToks[i].t.length >= 2; });
+      const donorStop = new Set(['什么', '怎么', '为什么', '哪里', '哪个', '谁', '这个', '那个', '一个', '一下', '一点', '一些', '已经', '可以', '是不是', '不是', '没有', '还是', '或者', '但是', '因为', '所以', '如果', '虽然', '然后', '现在', '今天', '明天', '昨天', '时候', '自己', '我们', '你们', '他们', '她们', '它们', '大家', '这样', '那样', '这么', '那么', '多少', '几个', '怎样', '如何', '有没有', '可不']);
+      const donorLong = donorWords.filter(function (i) { return donorToks[i].t.length >= 2 && !donorStop.has(donorToks[i].t); });
       const donorPool = donorLong.length ? donorLong : donorWords;
       if (!donorPool.length) continue;
       const di = freePick(donorPool);

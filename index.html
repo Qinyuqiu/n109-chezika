@@ -97,7 +97,7 @@
           <button type="button" class="composer-aux" id="chatStickerBtn" aria-label="打开表情包" title="表情包">
             <svg><use href="#i-smile"></use></svg>
           </button>
-          <button type="button" class="composer-aux" id="chatPickerBtn" aria-label="从问题库选一个问题" title="选个问题问他">
+          <button type="button" class="composer-aux" id="chatPickerBtn" aria-label="问问秦彻" title="问问秦彻">
             <svg><use href="#i-help"></use></svg>
           </button>
           <label class="sr-only" for="msgInput">输入要对秦彻说的话</label>
@@ -118,38 +118,25 @@
           </div>
           <div class="chat-head-text">
             <h1>问答</h1>
-            <p><i class="pulse-dot"></i>问秦彻 · 他随机回答</p>
+            <p><i class="pulse-dot"></i>问问秦彻 · 他来回答</p>
           </div>
-          <button type="button" class="ghost-btn qa-manage-btn" id="manageQuestionsBtn" title="管理我保存的问题">
-            <svg><use href="#i-help"></use></svg><span>问题库</span>
-          </button>
-        </div>
-
-        <div class="qa-saved">
-          <div class="qa-saved-head">
-            <span class="qa-saved-title">SAVED QUESTIONS</span>
-            <span class="qa-saved-hint" id="qaSavedHint">点一下，他就随机回答</span>
-          </div>
-          <div class="qa-qchips" id="qaQuestionChips"></div>
         </div>
 
         <div class="qa-scroll" id="qaScroll" tabindex="0" aria-label="问答记录">
           <div class="qa-empty" id="qaEmpty">
             <div class="qa-empty-mark" aria-hidden="true">Q&amp;A</div>
             <h3>问秦彻一个问题吧</h3>
-            <p>直接在下面打字提问，或者点上面保存的问题。<br>回答会从你的字卡库里随机抽一张。</p>
+            <p>点下面的「问秦彻一个问题」，可以出单选题、多选题、文字题，<br>也可以让他给你打满意度或意愿度。</p>
           </div>
           <div class="qa-entries" id="qaEntries" aria-live="polite"></div>
         </div>
 
-        <form class="composer qa-composer" id="qaForm" autocomplete="off">
-          <label class="sr-only" for="qaInput">输入想问秦彻的问题</label>
-          <input id="qaInput" name="question" type="text" maxlength="300" placeholder="问秦彻一个问题…" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <button type="submit" class="send-btn" aria-label="提出问题" title="提问">
-            <svg><use href="#i-send"></use></svg>
+        <div class="qa-ask-bar">
+          <button type="button" class="primary-btn qa-ask-open" id="qaAskOpenBtn">
+            <svg><use href="#i-help"></use></svg><span>问秦彻一个问题</span>
           </button>
-        </form>
-        <p class="chat-note">回答由本地字卡随机抽取 · 不是 AI · 问答记录只保存在这台设备上</p>
+        </div>
+        <p class="chat-note">题目和回答由本地随机生成 · 不是 AI · 问答记录只保存在这台设备上</p>
       </section>
 
       <!-- ══════════ 字卡库 ══════════ -->
@@ -290,14 +277,14 @@
         <div class="data-row">
           <div class="data-info">
             <h4>导出备份</h4>
-            <p>把全部字卡、分类、问题库、问答记录、自建表情和传讯记录保存成一个 JSON 文件，换设备时导入就能接着用。</p>
+            <p>把全部字卡、分类、自建表情、自由造句设置和传讯/问答记录保存成一个 JSON 文件，换设备时导入就能接着用。</p>
           </div>
           <button type="button" class="ghost-btn" id="exportBtn"><svg><use href="#i-download"></use></svg><span>导出</span></button>
         </div>
         <div class="data-row">
           <div class="data-info">
             <h4>导入备份</h4>
-            <p>从备份文件恢复。导入会覆盖当前的字卡、分类、问题库、问答记录、自建表情和聊天记录，导入前建议先导出一份。</p>
+            <p>从备份文件恢复。导入会覆盖当前的字卡、分类、自建表情、设置和聊天/问答记录，导入前建议先导出一份。</p>
           </div>
           <button type="button" class="ghost-btn" id="importBtn"><svg><use href="#i-upload"></use></svg><span>选择文件</span></button>
           <input type="file" id="importFile" accept=".json,application/json" hidden>
@@ -305,80 +292,116 @@
         <div class="data-row">
           <div class="data-info">
             <h4>清空传讯记录</h4>
-            <p>只清空传讯聊天，不动字卡库、问答记录和问题库。清空后频道会回到最初接通时的样子。</p>
+            <p>清空传讯里的全部消息，问答卡片也会一并清空。字卡库和自建表情不受影响。</p>
           </div>
           <button type="button" class="ghost-btn subtle-danger" id="clearChatBtn"><svg><use href="#i-broom"></use></svg><span>清空聊天</span></button>
         </div>
         <div class="data-row">
           <div class="data-info">
             <h4>清空问答记录</h4>
-            <p>只清空问答页里的提问和回答，不动字卡库、问题库和传讯记录。</p>
+            <p>只清掉「问问秦彻」的问答卡片，不动普通聊天消息和字卡库。</p>
           </div>
           <button type="button" class="ghost-btn subtle-danger" id="clearQaBtn"><svg><use href="#i-broom"></use></svg><span>清空问答</span></button>
         </div>
         <div class="data-row">
           <div class="data-info">
             <h4>恢复默认字卡</h4>
-            <p>把字卡库恢复成最初的 99 张原创字卡。你自己加的字卡和修改会被替换；问题库、传讯记录和问答记录会保留。</p>
+            <p>把字卡库恢复成最初的 99 张原创字卡。你自己加的字卡、修改和自由造句生成的字卡会被替换；传讯记录、问答卡片和自建表情会保留。</p>
           </div>
           <button type="button" class="ghost-btn subtle-danger" id="resetCardsBtn"><span>恢复默认</span></button>
         </div>
       </div>
 
+      <div class="fs-panel">
+        <div class="fs-panel-head">
+          <div>
+            <h4>自由造句（截字重造句）</h4>
+            <p>秦彻回你时按概率把一句字卡截字重造句；造出的新句会自动存进字卡库的「自由造句」分类。</p>
+          </div>
+          <label class="fs-switch" for="fsEnabled">
+            <input type="checkbox" id="fsEnabled">
+            <span class="fs-switch-track" aria-hidden="true"><i></i></span>
+            <span class="fs-switch-text">开启</span>
+          </label>
+        </div>
+        <div class="fs-row">
+          <div class="fs-field">
+            <label for="fsProb">触发概率</label>
+            <div class="fs-input-wrap">
+              <input type="text" id="fsProb" inputmode="numeric" maxlength="3" value="20" autocomplete="off">
+              <span>%</span>
+            </div>
+          </div>
+          <div class="fs-field fs-field-grow">
+            <label for="fsStyle">造句手法</label>
+            <select id="fsStyle">
+              <option value="mix">混合模式（三种随机）</option>
+              <option value="tone">0 · 语气词式</option>
+              <option value="recall">1 · 撤回式</option>
+              <option value="replace">2 · 换字卡式</option>
+            </select>
+          </div>
+        </div>
+        <div class="fs-try-row">
+          <button type="button" class="ghost-btn" id="fsTryBtn">试造一句</button>
+          <span class="fs-preview" id="fsPreview">语料来自你的字卡库（不含「自由造句」分类）</span>
+        </div>
+        <p class="fs-note">「撤回式」像撤回消息一样只留下前半句；「语气词式」补语气词、换尾或加点停顿；「换字卡式」从别的字卡里挑词替换。造出的句子只作为回复展示，不会当语料再次使用。</p>
+      </div>
+
       <div class="data-about">
-        <p><strong>隐私说明</strong>：这个网站没有后端服务器，字卡、问题库、聊天记录、问答记录和自建表情只存在你当前设备的浏览器里，不会上传给任何人。电脑和手机之间也不会自动同步，需要用上面的导出 / 导入备份来迁移。</p>
-        <p><strong>关于回复</strong>：传讯和问答里的回复是从你的字卡库里随机抽一张；拍一拍是内置的回应。都不是 AI 生成，也不是真的秦彻在打字。</p>
-        <p class="data-credit">个人自用站，从零编写 · 灵感来源：言字卡（作者 @言序）</p>
+        <p><strong>隐私说明</strong>：这个网站没有后端服务器，字卡、聊天记录、问答、自建表情和设置只存在你当前设备的浏览器里，不会上传给任何人。电脑和手机之间也不会自动同步，需要用上面的导出 / 导入备份来迁移。</p>
+        <p><strong>关于回复</strong>：传讯回复从字卡库随机抽取，偶尔按设置触发「自由造句」；问答卡片的单选、多选、打分是本地随机，文字题从字卡库抽；拍一拍是内置回应。全部都不是 AI，也不是真的秦彻在打字。</p>
+        <p class="data-credit">个人自用站，从零编写 · 灵感来源：言字卡（作者 @言序）· 自由造句玩法参考 Mochi 字卡（@言序）</p>
       </div>
     </div>
   </dialog>
 
-  <!-- ══════════ 我的问题库 ══════════ -->
-  <dialog class="modal" id="questionDialog" aria-labelledby="questionDialogTitle">
-    <form class="modal-card" id="questionForm" method="dialog" novalidate>
+  <!-- ══════════ 问问秦彻（自由出题） ══════════ -->
+  <dialog class="modal" id="askDialog" aria-labelledby="askDialogTitle">
+    <form class="modal-card ask-modal-card" id="askForm" method="dialog" novalidate>
       <div class="modal-head">
         <div>
-          <p class="eyebrow" id="questionDialogEyebrow">QUESTION LIBRARY</p>
-          <h3 id="questionDialogTitle">我的问题库</h3>
+          <p class="eyebrow">ASK QIN CHE</p>
+          <h3 id="askDialogTitle">问秦彻一个问题</h3>
         </div>
-        <button type="button" class="icon-btn modal-close" data-close="questionDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
+        <button type="button" class="icon-btn modal-close" data-close="askDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
       </div>
+
+      <div class="ask-kinds" role="tablist" aria-label="题目类型">
+        <button type="button" class="ask-kind is-active" data-kind="choice" role="tab" aria-selected="true">单选题</button>
+        <button type="button" class="ask-kind" data-kind="multi" role="tab" aria-selected="false">多选题</button>
+        <button type="button" class="ask-kind" data-kind="text" role="tab" aria-selected="false">文字题</button>
+        <button type="button" class="ask-kind" data-kind="score" role="tab" aria-selected="false">满意度</button>
+        <button type="button" class="ask-kind" data-kind="wish" role="tab" aria-selected="false">意愿度</button>
+      </div>
+      <p class="ask-kind-hint" id="askKindHint">秦彻会从下面的答案里选一个回答你。</p>
+
       <div class="field">
-        <label for="questionText" id="questionTextLabel">新增问题</label>
-        <textarea id="questionText" rows="3" maxlength="3000" placeholder="写一个想问秦彻的问题，比如：今天有没有想我？"></textarea>
-        <div class="field-foot"><span class="field-hint" id="questionHint">可以一次写多个，每行一个问题。</span><span class="char-count" id="questionCount">0 字</span></div>
-        <p class="field-error" id="questionError" hidden></p>
+        <label for="askQuestionInput">你想问什么</label>
+        <input type="text" id="askQuestionInput" maxlength="60" placeholder="比如：今天有没有想我？" autocomplete="off">
+        <p class="field-error" id="askQuestionError" hidden></p>
       </div>
+
+      <div class="field" id="askOptsBox">
+        <label for="askOptsInput">答案 <em class="ask-sub">每行一个，填 2～4 个</em></label>
+        <textarea id="askOptsInput" rows="4" maxlength="400" placeholder="想&#10;不想&#10;你猜"></textarea>
+        <p class="field-error" id="askOptsError" hidden></p>
+      </div>
+
+      <div class="field is-hidden" id="askPickMaxBox">
+        <label for="askPickMaxInput">最多选几个 <em class="ask-sub">至少会勾 2 个</em></label>
+        <input type="text" id="askPickMaxInput" inputmode="numeric" maxlength="1" value="3" autocomplete="off">
+      </div>
+
+      <p class="ask-time-note"><svg aria-hidden="true"><use href="#i-draw"></use></svg><span>题目发出去后，秦彻会在 2～8 秒内回答。</span></p>
+      <p class="field-error" id="askGeneralError" hidden></p>
+
       <div class="modal-actions">
-        <button type="button" class="ghost-btn is-hidden" id="questionCancelEdit">取消编辑</button>
-        <button type="submit" class="primary-btn" id="questionSaveBtn">保存到问题库</button>
-      </div>
-      <div class="q-list-wrap">
-        <div class="q-list-head"><span>已保存的问题</span><b id="questionListCount">0</b></div>
-        <div class="q-list" id="questionList"></div>
-        <p class="q-empty is-hidden" id="questionEmpty">还没有保存的问题，上面写下第一句吧。</p>
+        <button type="button" class="ghost-btn" data-close="askDialog">取消</button>
+        <button type="submit" class="primary-btn" id="askSendBtn">发给他</button>
       </div>
     </form>
-  </dialog>
-
-  <!-- ══════════ 在传讯里选问题 ══════════ -->
-  <dialog class="modal" id="questionPickerDialog" aria-labelledby="questionPickerTitle">
-    <div class="modal-card picker-card">
-      <div class="modal-head">
-        <div>
-          <p class="eyebrow">ASK IN CHAT</p>
-          <h3 id="questionPickerTitle">选个问题问他</h3>
-        </div>
-        <button type="button" class="icon-btn modal-close" data-close="questionPickerDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
-      </div>
-      <p class="picker-desc">点一个你保存的问题，它会作为你的消息发进传讯里；他再从字卡库里随机抽一张回你。也可以直接在输入框里打字问。</p>
-      <div class="picker-list" id="questionPickerList"></div>
-      <p class="q-empty is-hidden" id="questionPickerEmpty">还没有保存的问题。你可以去「问答」页添加，或者现在直接打字问他。</p>
-      <div class="modal-actions">
-        <button type="button" class="ghost-btn" data-close="questionPickerDialog">关闭</button>
-        <button type="button" class="primary-btn" id="goQaFromPicker">去问答页</button>
-      </div>
-    </div>
   </dialog>
 
   <!-- ══════════ 表情包 ══════════ -->

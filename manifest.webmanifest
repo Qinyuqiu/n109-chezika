@@ -1,0 +1,40 @@
+{
+  "name": "N109 · 彻字卡",
+  "short_name": "彻字卡",
+  "description": "秦彻专属的私人字卡小站：传讯、抽卡、管理你的字卡。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070506",
+  "theme_color": "#070506",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "给秦彻传讯",
+      "short_name": "传讯",
+      "url": "./#chat",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "字卡库",
+      "short_name": "字卡库",
+      "url": "./#library",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

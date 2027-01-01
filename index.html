@@ -21,6 +21,9 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></symbol>
     <symbol id="i-cards" viewBox="0 0 24 24"><rect x="8" y="2.5" width="13" height="17" rx="2.2"/><path d="M16 7.2h1.2M18.2 7.2H17M17.6 7.2h.2"/><path d="M4 6.5v12.2A1.8 1.8 0 0 0 5.8 20.5H16"/><path d="M12.8 12.4h3.6M14.6 10.6v3.6"/></symbol>
     <symbol id="i-draw" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.6 2.6 0 1 1 4.4 1.9c-.9.8-2 1.3-2 2.6"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 11.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-2a7 7 0 0 1-5.5-2.6L4 15.2a1.6 1.6 0 0 1 2.4-2.1L8 14.5"/></symbol>
+    <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><path d="M9 9.5h.01M15 9.5h.01"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M21.5 2.5L10.5 13.5"/><path d="M21.5 2.5l-7 19-4-8-8-4 19-7z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></symbol>
@@ -72,20 +75,31 @@
             <h1>秦彻</h1>
             <p><i class="pulse-dot"></i>N109 · 私人频道</p>
           </div>
-          <button type="button" class="ghost-btn draw-btn" id="drawBtn" title="不输入也能抽一张字卡">
-            <svg><use href="#i-draw"></use></svg><span>抽一张</span>
-          </button>
+          <div class="chat-head-actions">
+            <button type="button" class="ghost-btn poke-btn" id="pokeBtn" title="拍一拍秦彻">
+              <svg><use href="#i-hand"></use></svg><span>拍一拍</span>
+            </button>
+            <button type="button" class="ghost-btn draw-btn" id="drawBtn" title="不输入也能抽一张字卡">
+              <svg><use href="#i-draw"></use></svg><span>抽一张</span>
+            </button>
+          </div>
         </div>
 
         <div class="chat-scroll" id="chatScroll" tabindex="0" aria-label="传讯记录">
           <div class="messages" id="messages" aria-live="polite"></div>
           <div class="typing-wrap is-hidden" id="typing" aria-hidden="true">
             <img class="avatar avatar-sm" src="assets/qinche-avatar.jpg" alt="" draggable="false">
-            <div class="bubble bubble-ta typing-bubble"><span class="typing-name">秦彻</span><span class="typing-text">正在翻字卡</span><span class="typing-dots"><i></i><i></i><i></i></span></div>
+            <div class="bubble bubble-ta typing-bubble"><span class="typing-name">秦彻</span><span class="typing-text" id="typingText">正在翻字卡</span><span class="typing-dots"><i></i><i></i><i></i></span></div>
           </div>
         </div>
 
         <form class="composer" id="composer" autocomplete="off">
+          <button type="button" class="composer-aux" id="chatStickerBtn" aria-label="打开表情包" title="表情包">
+            <svg><use href="#i-smile"></use></svg>
+          </button>
+          <button type="button" class="composer-aux" id="chatPickerBtn" aria-label="从问题库选一个问题" title="选个问题问他">
+            <svg><use href="#i-help"></use></svg>
+          </button>
           <label class="sr-only" for="msgInput">输入要对秦彻说的话</label>
           <input id="msgInput" name="msg" type="text" maxlength="500" placeholder="对他说点什么…" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false">
           <button type="submit" class="send-btn" aria-label="发送消息" title="发送">
@@ -93,6 +107,49 @@
           </button>
         </form>
         <p class="chat-note">传讯回复由本地字卡随机抽取 · 不是 AI · 你的消息只保存在这台设备的浏览器里</p>
+      </section>
+
+      <!-- ══════════ 问答 ══════════ -->
+      <section id="qaView" class="view qa-view" aria-label="问答">
+        <div class="chat-head qa-head">
+          <div class="avatar-wrap">
+            <img class="avatar avatar-lg" src="assets/qinche-avatar.jpg" alt="秦彻头像" draggable="false">
+            <span class="avatar-ring" aria-hidden="true"></span>
+          </div>
+          <div class="chat-head-text">
+            <h1>问答</h1>
+            <p><i class="pulse-dot"></i>问秦彻 · 他随机回答</p>
+          </div>
+          <button type="button" class="ghost-btn qa-manage-btn" id="manageQuestionsBtn" title="管理我保存的问题">
+            <svg><use href="#i-help"></use></svg><span>问题库</span>
+          </button>
+        </div>
+
+        <div class="qa-saved">
+          <div class="qa-saved-head">
+            <span class="qa-saved-title">SAVED QUESTIONS</span>
+            <span class="qa-saved-hint" id="qaSavedHint">点一下，他就随机回答</span>
+          </div>
+          <div class="qa-qchips" id="qaQuestionChips"></div>
+        </div>
+
+        <div class="qa-scroll" id="qaScroll" tabindex="0" aria-label="问答记录">
+          <div class="qa-empty" id="qaEmpty">
+            <div class="qa-empty-mark" aria-hidden="true">Q&amp;A</div>
+            <h3>问秦彻一个问题吧</h3>
+            <p>直接在下面打字提问，或者点上面保存的问题。<br>回答会从你的字卡库里随机抽一张。</p>
+          </div>
+          <div class="qa-entries" id="qaEntries" aria-live="polite"></div>
+        </div>
+
+        <form class="composer qa-composer" id="qaForm" autocomplete="off">
+          <label class="sr-only" for="qaInput">输入想问秦彻的问题</label>
+          <input id="qaInput" name="question" type="text" maxlength="300" placeholder="问秦彻一个问题…" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="submit" class="send-btn" aria-label="提出问题" title="提问">
+            <svg><use href="#i-send"></use></svg>
+          </button>
+        </form>
+        <p class="chat-note">回答由本地字卡随机抽取 · 不是 AI · 问答记录只保存在这台设备上</p>
       </section>
 
       <!-- ══════════ 字卡库 ══════════ -->
@@ -137,7 +194,7 @@
             <button type="button" class="primary-btn" id="emptyAddBtn"><svg><use href="#i-plus"></use></svg><span>写一张字卡</span></button>
           </div>
 
-          <p class="lib-foot">字卡与聊天记录只保存在当前浏览器本地 · 换设备请用「备份 / 导入」迁移 · 灵感来源：言字卡 @言序</p>
+          <p class="lib-foot">字卡、问题库与聊天记录只保存在当前浏览器本地 · 换设备请用「备份 / 导入」迁移 · 灵感来源：言字卡 @言序</p>
         </div>
       </section>
     </main>
@@ -145,6 +202,9 @@
     <nav class="bottom-nav" aria-label="主导航">
       <button type="button" class="nav-btn is-active" data-view="chat" aria-current="page">
         <svg><use href="#i-chat"></use></svg><span>传讯</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="qa">
+        <svg><use href="#i-help"></use></svg><span>问答</span>
       </button>
       <button type="button" class="nav-btn" data-view="library">
         <svg><use href="#i-cards"></use></svg><span>字卡库</span>
@@ -230,14 +290,14 @@
         <div class="data-row">
           <div class="data-info">
             <h4>导出备份</h4>
-            <p>把全部字卡、分类和传讯记录保存成一个 JSON 文件，换设备时导入就能接着用。</p>
+            <p>把全部字卡、分类、问题库、问答记录、自建表情和传讯记录保存成一个 JSON 文件，换设备时导入就能接着用。</p>
           </div>
           <button type="button" class="ghost-btn" id="exportBtn"><svg><use href="#i-download"></use></svg><span>导出</span></button>
         </div>
         <div class="data-row">
           <div class="data-info">
             <h4>导入备份</h4>
-            <p>从备份文件恢复。导入会覆盖当前的字卡、分类和聊天记录，导入前建议先导出一份。</p>
+            <p>从备份文件恢复。导入会覆盖当前的字卡、分类、问题库、问答记录、自建表情和聊天记录，导入前建议先导出一份。</p>
           </div>
           <button type="button" class="ghost-btn" id="importBtn"><svg><use href="#i-upload"></use></svg><span>选择文件</span></button>
           <input type="file" id="importFile" accept=".json,application/json" hidden>
@@ -245,23 +305,99 @@
         <div class="data-row">
           <div class="data-info">
             <h4>清空传讯记录</h4>
-            <p>只清空聊天，不动字卡库。清空后频道会回到最初接通时的样子。</p>
+            <p>只清空传讯聊天，不动字卡库、问答记录和问题库。清空后频道会回到最初接通时的样子。</p>
           </div>
           <button type="button" class="ghost-btn subtle-danger" id="clearChatBtn"><svg><use href="#i-broom"></use></svg><span>清空聊天</span></button>
         </div>
         <div class="data-row">
           <div class="data-info">
+            <h4>清空问答记录</h4>
+            <p>只清空问答页里的提问和回答，不动字卡库、问题库和传讯记录。</p>
+          </div>
+          <button type="button" class="ghost-btn subtle-danger" id="clearQaBtn"><svg><use href="#i-broom"></use></svg><span>清空问答</span></button>
+        </div>
+        <div class="data-row">
+          <div class="data-info">
             <h4>恢复默认字卡</h4>
-            <p>把字卡库恢复成最初那 99 张原创字卡。你自己加的字卡和修改会被替换，传讯记录保留。</p>
+            <p>把字卡库恢复成最初的 99 张原创字卡。你自己加的字卡和修改会被替换；问题库、传讯记录和问答记录会保留。</p>
           </div>
           <button type="button" class="ghost-btn subtle-danger" id="resetCardsBtn"><span>恢复默认</span></button>
         </div>
       </div>
 
       <div class="data-about">
-        <p><strong>隐私说明</strong>：这个网站没有后端服务器，字卡、聊天记录只存在你当前设备的浏览器里，不会上传给任何人。电脑和手机之间也不会自动同步，需要用上面的导出 / 导入备份来迁移。</p>
-        <p><strong>关于回复</strong>：传讯里的回复是从你的字卡库里随机抽一张，不是 AI 生成，也不是真的秦彻在打字。</p>
+        <p><strong>隐私说明</strong>：这个网站没有后端服务器，字卡、问题库、聊天记录、问答记录和自建表情只存在你当前设备的浏览器里，不会上传给任何人。电脑和手机之间也不会自动同步，需要用上面的导出 / 导入备份来迁移。</p>
+        <p><strong>关于回复</strong>：传讯和问答里的回复是从你的字卡库里随机抽一张；拍一拍是内置的回应。都不是 AI 生成，也不是真的秦彻在打字。</p>
         <p class="data-credit">个人自用站，从零编写 · 灵感来源：言字卡（作者 @言序）</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ══════════ 我的问题库 ══════════ -->
+  <dialog class="modal" id="questionDialog" aria-labelledby="questionDialogTitle">
+    <form class="modal-card" id="questionForm" method="dialog" novalidate>
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow" id="questionDialogEyebrow">QUESTION LIBRARY</p>
+          <h3 id="questionDialogTitle">我的问题库</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="questionDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
+      </div>
+      <div class="field">
+        <label for="questionText" id="questionTextLabel">新增问题</label>
+        <textarea id="questionText" rows="3" maxlength="3000" placeholder="写一个想问秦彻的问题，比如：今天有没有想我？"></textarea>
+        <div class="field-foot"><span class="field-hint" id="questionHint">可以一次写多个，每行一个问题。</span><span class="char-count" id="questionCount">0 字</span></div>
+        <p class="field-error" id="questionError" hidden></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="ghost-btn is-hidden" id="questionCancelEdit">取消编辑</button>
+        <button type="submit" class="primary-btn" id="questionSaveBtn">保存到问题库</button>
+      </div>
+      <div class="q-list-wrap">
+        <div class="q-list-head"><span>已保存的问题</span><b id="questionListCount">0</b></div>
+        <div class="q-list" id="questionList"></div>
+        <p class="q-empty is-hidden" id="questionEmpty">还没有保存的问题，上面写下第一句吧。</p>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ══════════ 在传讯里选问题 ══════════ -->
+  <dialog class="modal" id="questionPickerDialog" aria-labelledby="questionPickerTitle">
+    <div class="modal-card picker-card">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">ASK IN CHAT</p>
+          <h3 id="questionPickerTitle">选个问题问他</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="questionPickerDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
+      </div>
+      <p class="picker-desc">点一个你保存的问题，它会作为你的消息发进传讯里；他再从字卡库里随机抽一张回你。也可以直接在输入框里打字问。</p>
+      <div class="picker-list" id="questionPickerList"></div>
+      <p class="q-empty is-hidden" id="questionPickerEmpty">还没有保存的问题。你可以去「问答」页添加，或者现在直接打字问他。</p>
+      <div class="modal-actions">
+        <button type="button" class="ghost-btn" data-close="questionPickerDialog">关闭</button>
+        <button type="button" class="primary-btn" id="goQaFromPicker">去问答页</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ══════════ 表情包 ══════════ -->
+  <dialog class="modal" id="stickerDialog" aria-labelledby="stickerDialogTitle">
+    <div class="modal-card sticker-card">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">STICKER PACK</p>
+          <h3 id="stickerDialogTitle">表情包</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="stickerDialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
+      </div>
+      <p class="picker-desc">点一张表情发进传讯里。内置表情之外，你也可以上传自己的图片或 GIF。</p>
+      <div class="sticker-grid" id="stickerGrid"></div>
+      <p class="sticker-hint">支持 PNG / JPG / WebP / GIF；普通图片会自动压缩，GIF 请不超过 300KB。自建表情只保存在这台设备上。</p>
+      <div class="modal-actions">
+        <button type="button" class="primary-btn" id="uploadStickerBtn"><svg><use href="#i-plus"></use></svg><span>添加表情</span></button>
+        <input type="file" id="stickerFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <button type="button" class="ghost-btn" data-close="stickerDialog">关闭</button>
       </div>
     </div>
   </dialog>

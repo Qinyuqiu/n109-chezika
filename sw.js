@@ -1,5 +1,5 @@
 /* N109 · 彻字卡 —— Service Worker（原生离线缓存） */
-const CACHE_NAME = 'n109-chezika-v1.0.2';
+const CACHE_NAME = 'n109-chezika-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -10,7 +10,19 @@ const ASSETS = [
   './assets/qinche-avatar.jpg',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './assets/apple-touch-icon.png'
+  './assets/apple-touch-icon.png',
+  './assets/stickers/hug.png',
+  './assets/stickers/cuddle.png',
+  './assets/stickers/kiss.png',
+  './assets/stickers/miss.png',
+  './assets/stickers/stare.png',
+  './assets/stickers/goodnight.png',
+  './assets/stickers/pat.png',
+  './assets/stickers/angry.png',
+  './assets/stickers/sulk.png',
+  './assets/stickers/smirk.png',
+  './assets/stickers/ok.png',
+  './assets/stickers/ignore.png'
 ];
 
 self.addEventListener('install', function (event) {

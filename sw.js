@@ -1,5 +1,5 @@
 /* N109 · 彻字卡 —— Service Worker（原生离线缓存） */
-const CACHE_NAME = 'n109-chezika-v1.1.0';
+const CACHE_NAME = 'n109-chezika-v1.2.0';
 const ASSETS = [
   './',
   './index.html',

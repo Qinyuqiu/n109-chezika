@@ -7,7 +7,6 @@
 
   const STORAGE_KEY = 'n109-chezika:v1';
   const CHAT_KEY = 'n109-chezika-chat:v1';
-  const QA_KEY = 'n109-chezika-qa:v1';
   const GREETING_TEXT = '频道接通了。想说什么，直接发给我。';
   const AVATAR_SRC = 'assets/qinche-avatar.jpg';
   const SEED = window.N109_SEED || { version: 1, categories: ['未分类'], cards: [] };
@@ -62,6 +61,31 @@
     '又来？行，这次换我碰你。',
     '嗯，我在。拍一下就行，我又不会跑。'
   ];
+
+  /* 问问秦彻（问答卡片） */
+  const ASK_KINDS = ['choice', 'multi', 'text', 'score', 'wish'];
+  const ASK_KIND_HINTS = {
+    choice: '秦彻会从下面的答案里选一个回答你。',
+    multi: '秦彻会从下面的答案里勾几个回答你（至少两个）。',
+    text: '秦彻会用字卡库里的字卡回答你（随机 1～8 张）。',
+    score: '秦彻会随机给你一个 1～10 的满意度打分。',
+    wish: '秦彻会随机给你一个 1～10 的意愿度打分。'
+  };
+  const ASK_KIND_LABELS = { choice: '单选题', multi: '多选题', text: '文字题', score: '满意度', wish: '意愿度' };
+  const ASK_MIN_OPTIONS = 2;
+  const ASK_MAX_OPTIONS = 4;
+  const ASK_MAX_PICK = 4;
+  const ASK_DELAY_MIN = 2000;
+  const ASK_DELAY_MAX = 8000;
+
+  /* 自由造句（参考 Mochi 字卡的「梦角自由造句」，算法为本地原创实现） */
+  const FREE_SENTENCE_CATEGORY = '自由造句';
+  const FREE_DEFAULT = { enabled: true, probability: 20, style: 'mix' };
+  const FREE_STYLE_NAMES = { mix: '混合模式', tone: '语气词式', recall: '撤回式', replace: '换字卡式' };
+  const FREE_SUFFIXES = ['呀', '啦', '哦', '呢', '嘛', '哟', '嘿嘿', '啊', '好不好', '听见没'];
+  const FREE_FILLS = ['想你了', '抱抱', '亲亲', '最喜欢你', '好不好', '听见没', '行不行', '知道吗', '嘿嘿', '晚安', '早安'];
+  const FREE_FINAL_PUNCT = ['。', '。', '。', '！', '~', '……'];
+  let wordSegmenter = null;
 
   /* ── 小工具 ─────────────────────────────────────────────── */
   function $(selector, root) {
@@ -124,15 +148,11 @@
     };
   }
 
-  function defaultQa() {
-    return { entries: [], pendingId: null };
-  }
-
   function createSeedState() {
     const base = Date.now();
     const seedCards = Array.isArray(SEED.cards) ? SEED.cards : [];
     return {
-      version: 2,
+      version: 3,
       categories: (Array.isArray(SEED.categories) ? SEED.categories : ['未分类']).slice(),
       cards: seedCards.map(function (pair, i) {
         return {
@@ -145,7 +165,8 @@
       }),
       recentCardIds: [],
       questions: [],
-      stickers: []
+      stickers: [],
+      freeSentence: { enabled: FREE_DEFAULT.enabled, probability: FREE_DEFAULT.probability, style: FREE_DEFAULT.style }
     };
   }
 
@@ -173,6 +194,7 @@
         const updated = Number(c.updatedAt);
         if (Number.isFinite(updated)) card.updatedAt = updated;
       }
+      if (c.generated) card.generated = true;
       cards.push(card);
     });
 
@@ -246,13 +268,25 @@
       });
     }
 
+    let fsRaw = raw.freeSentence && typeof raw.freeSentence === 'object' ? raw.freeSentence : {};
+    let fsProbability = Math.round(Number(fsRaw.probability));
+    if (!Number.isFinite(fsProbability)) fsProbability = FREE_DEFAULT.probability;
+    fsProbability = Math.max(0, Math.min(100, fsProbability));
+    const fsStyle = ['mix', 'tone', 'recall', 'replace'].includes(fsRaw.style) ? fsRaw.style : FREE_DEFAULT.style;
+    const freeSentence = {
+      enabled: fsRaw.enabled !== false,
+      probability: fsProbability,
+      style: fsStyle
+    };
+
     return {
-      version: 2,
+      version: 3,
       categories: categories,
       cards: cards,
       recentCardIds: recent,
       questions: questions,
-      stickers: stickers
+      stickers: stickers,
+      freeSentence: freeSentence
     };
   }
 
@@ -266,6 +300,69 @@
       if (usedIds.has(id)) id = uid('msg');
       usedIds.add(id);
       const ts = Number.isFinite(Number(m.ts)) ? Number(m.ts) : Date.now();
+
+      if (m.type === 'ask' && m.ask && typeof m.ask === 'object' && ASK_KINDS.includes(m.ask.kind)) {
+        const question = typeof m.text === 'string' ? m.text.trim() : '';
+        if (!question) return;
+        const kind = m.ask.kind;
+        const ask = {
+          kind: kind,
+          status: m.ask.status === 'answered' ? 'answered' : 'waiting',
+          askedAt: ts
+        };
+        if (kind === 'choice' || kind === 'multi') {
+          const opts = [];
+          if (Array.isArray(m.ask.opts)) {
+            m.ask.opts.forEach(function (o) {
+              if (typeof o === 'string' && o.trim() && !opts.includes(o.trim()) && opts.length < ASK_MAX_OPTIONS) opts.push(o.trim());
+            });
+          }
+          if (opts.length < ASK_MIN_OPTIONS) return;
+          ask.opts = opts;
+          if (kind === 'multi') {
+            const pm = Math.round(Number(m.ask.pickMax));
+            ask.pickMax = Number.isFinite(pm) ? Math.max(2, Math.min(ASK_MAX_PICK, pm)) : 3;
+          }
+          if (ask.status === 'answered') {
+            if (kind === 'choice') {
+              let idx = Number(m.ask.pickIdx);
+              if (!Number.isInteger(idx) || idx < 0 || idx >= opts.length) idx = opts.indexOf(m.ask.pick);
+              if (idx >= 0) {
+                ask.pickIdx = idx;
+                ask.pick = opts[idx];
+              } else {
+                ask.status = 'waiting';
+              }
+            } else {
+              let idxs = Array.isArray(m.ask.picksIdx) ? m.ask.picksIdx.filter(function (i) { return Number.isInteger(i) && i >= 0 && i < opts.length; }) : [];
+              if (!idxs.length && Array.isArray(m.ask.picks)) idxs = m.ask.picks.map(function (o) { return opts.indexOf(o); }).filter(function (i) { return i >= 0; });
+              idxs = Array.from(new Set(idxs));
+              if (idxs.length) {
+                ask.picksIdx = idxs;
+                ask.picks = idxs.map(function (i) { return opts[i]; });
+              } else {
+                ask.status = 'waiting';
+              }
+            }
+          }
+        } else if (kind === 'score' || kind === 'wish') {
+          if (ask.status === 'answered') {
+            const score = Math.round(Number(m.ask.score));
+            if (Number.isFinite(score) && score >= 1 && score <= 10) ask.score = score;
+            else ask.status = 'waiting';
+          }
+        } else if (kind === 'text') {
+          if (ask.status === 'answered') {
+            ask.parts = Array.isArray(m.ask.parts) ? m.ask.parts.filter(function (p) { return typeof p === 'string' && p.trim(); }).slice(0, 8) : [];
+          }
+        }
+        if (ask.status === 'waiting') {
+          const due = Number(m.ask.dueAt);
+          ask.dueAt = Number.isFinite(due) ? due : ts + ASK_DELAY_MIN;
+        }
+        messages.push({ id: id, from: 'me', type: 'ask', text: question.slice(0, 60), ask: ask, ts: ts });
+        return;
+      }
 
       if (m.type === 'poke') {
         messages.push({
@@ -361,72 +458,16 @@
     }
   }
 
-  function normalizeQa(raw) {
-    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.entries)) return defaultQa();
-    const entries = [];
-    const usedIds = new Set();
-    raw.entries.forEach(function (e) {
-      if (!e || typeof e.question !== 'string' || !e.question.trim()) return;
-      let id = typeof e.id === 'string' && e.id ? e.id : uid('qa');
-      if (usedIds.has(id)) id = uid('qa');
-      usedIds.add(id);
-      const ts = Number.isFinite(Number(e.ts)) ? Number(e.ts) : Date.now();
-      const entry = {
-        id: id,
-        question: e.question.trim().slice(0, MAX_QUESTION_LENGTH),
-        ts: ts,
-        answer: null
-      };
-      if (e.answer && typeof e.answer === 'object' && typeof e.answer.text === 'string' && e.answer.text.trim()) {
-        entry.answer = {
-          text: e.answer.text,
-          category: typeof e.answer.category === 'string' && e.answer.category ? e.answer.category : '字卡',
-          ts: Number.isFinite(Number(e.answer.ts)) ? Number(e.answer.ts) : Date.now()
-        };
-        if (typeof e.answer.cardId === 'string' && e.answer.cardId) entry.answer.cardId = e.answer.cardId;
-        if (e.answer.system) entry.answer.system = true;
-      }
-      entries.push(entry);
-    });
-    let pendingId = null;
-    if (typeof raw.pendingId === 'string') {
-      const pendingEntry = entries.find(function (e) { return e.id === raw.pendingId && !e.answer; });
-      if (pendingEntry) pendingId = pendingEntry.id;
-    }
-    return { entries: entries, pendingId: pendingId };
-  }
-
-  function loadQa() {
-    try {
-      const raw = localStorage.getItem(QA_KEY);
-      if (raw) return normalizeQa(JSON.parse(raw));
-    } catch (err) {
-      console.warn('[彻字卡] 读取问答失败', err);
-    }
-    return defaultQa();
-  }
-
-  function saveQa() {
-    try {
-      localStorage.setItem(QA_KEY, JSON.stringify(qa));
-    } catch (err) {
-      console.warn('[彻字卡] 保存问答失败', err);
-      showToast('问答记录没保存上，可能是浏览器存储空间不足');
-    }
-  }
-
   /* ── 变量 ───────────────────────────────────────────────── */
   let state = null;
   let chat = null;
-  let qa = null;
   let currentView = 'chat';
   let currentFilter = '全部';
   let searchText = '';
   let editingCardId = null;
-  let editingQuestionId = null;
   let chatTimer = null;
   let pokeTimer = null;
-  let qaTimer = null;
+  const askTimers = new Map();
   let toastTimer = null;
   let confirmResolver = null;
 
@@ -449,11 +490,7 @@
     qaScroll: $('#qaScroll'),
     qaEntries: $('#qaEntries'),
     qaEmpty: $('#qaEmpty'),
-    qaQuestionChips: $('#qaQuestionChips'),
-    qaSavedHint: $('#qaSavedHint'),
-    qaForm: $('#qaForm'),
-    qaInput: $('#qaInput'),
-    manageQuestionsBtn: $('#manageQuestionsBtn'),
+    qaAskOpenBtn: $('#qaAskOpenBtn'),
 
     libraryScroll: $('#libraryScroll'),
     libCode: $('#libCode'),
@@ -496,25 +533,19 @@
     bulkError: $('#bulkError'),
     bulkSaveBtn: $('#bulkSaveBtn'),
 
-    questionDialog: $('#questionDialog'),
-    questionForm: $('#questionForm'),
-    questionDialogEyebrow: $('#questionDialogEyebrow'),
-    questionDialogTitle: $('#questionDialogTitle'),
-    questionTextLabel: $('#questionTextLabel'),
-    questionText: $('#questionText'),
-    questionCount: $('#questionCount'),
-    questionHint: $('#questionHint'),
-    questionError: $('#questionError'),
-    questionSaveBtn: $('#questionSaveBtn'),
-    questionCancelEdit: $('#questionCancelEdit'),
-    questionList: $('#questionList'),
-    questionListCount: $('#questionListCount'),
-    questionEmpty: $('#questionEmpty'),
-
-    questionPickerDialog: $('#questionPickerDialog'),
-    questionPickerList: $('#questionPickerList'),
-    questionPickerEmpty: $('#questionPickerEmpty'),
-    goQaFromPicker: $('#goQaFromPicker'),
+    askDialog: $('#askDialog'),
+    askForm: $('#askForm'),
+    askKindButtons: Array.prototype.slice.call(document.querySelectorAll('.ask-kind')),
+    askKindHint: $('#askKindHint'),
+    askQuestionInput: $('#askQuestionInput'),
+    askQuestionError: $('#askQuestionError'),
+    askOptsBox: $('#askOptsBox'),
+    askOptsInput: $('#askOptsInput'),
+    askOptsError: $('#askOptsError'),
+    askPickMaxBox: $('#askPickMaxBox'),
+    askPickMaxInput: $('#askPickMaxInput'),
+    askGeneralError: $('#askGeneralError'),
+    askSendBtn: $('#askSendBtn'),
 
     stickerDialog: $('#stickerDialog'),
     stickerGrid: $('#stickerGrid'),
@@ -528,6 +559,12 @@
     clearChatBtn: $('#clearChatBtn'),
     clearQaBtn: $('#clearQaBtn'),
     resetCardsBtn: $('#resetCardsBtn'),
+
+    fsEnabled: $('#fsEnabled'),
+    fsProb: $('#fsProb'),
+    fsStyle: $('#fsStyle'),
+    fsTryBtn: $('#fsTryBtn'),
+    fsPreview: $('#fsPreview'),
 
     confirmDialog: $('#confirmDialog'),
     confirmTitle: $('#confirmTitle'),
@@ -629,6 +666,12 @@
   function createMessageRow(m) {
     const row = document.createElement('div');
 
+    if (m.type === 'ask' && m.ask) {
+      row.className = 'msg-row ask-row';
+      row.appendChild(createAskCard(m));
+      return row;
+    }
+
     if (m.type === 'poke' || m.from === 'system') {
       row.className = 'msg-row from-system';
       const line = document.createElement('div');
@@ -719,7 +762,7 @@
   }
 
   function pickRandomCard() {
-    const pool = state.cards.filter(function (c) { return c && typeof c.text === 'string' && c.text.trim(); });
+    const pool = getReplyCards();
     if (!pool.length) return null;
     const recent = new Set(Array.isArray(state.recentCardIds) ? state.recentCardIds : []);
     let candidates = pool.filter(function (c) { return !recent.has(c.id); });
@@ -767,22 +810,33 @@
       updateTypingState();
       return;
     }
-    const card = pickRandomCard();
+    let card = null;
+    let free = null;
+    if (shouldTriggerFreeSentence()) {
+      free = generateFreeSentence(null);
+      if (free) card = addGeneratedCard(free.text, free.style);
+    }
+    if (!card) card = pickRandomCard();
     if (!card) {
       chat.pending = 0;
       saveChat();
       updateTypingState();
-      showToast('字卡库是空的，去「字卡库」写几张吧');
+      showToast('没有可以用来回答的字卡了，去「字卡库」写几张吧');
       return;
     }
-    chat.messages.push({
+    const replyMessage = {
       id: uid('msg'),
       from: 'ta',
       text: card.text,
       category: card.category,
       cardId: card.id,
       ts: Date.now()
-    });
+    };
+    if (free) {
+      replyMessage.freeSentence = true;
+      replyMessage.freeStyle = free.style;
+    }
+    chat.messages.push(replyMessage);
     chat.pending = Math.max(0, chat.pending - 1);
     saveChat();
     renderMessages();
@@ -879,7 +933,7 @@
   }
 
   function drawOne() {
-    if (!state.cards.length) {
+    if (!getReplyCards().length) {
       showToast('字卡库是空的，先去写几张字卡吧');
       return;
     }
@@ -1071,370 +1125,569 @@
     showToast('表情已删除');
   }
 
-  /* ── 问答 ───────────────────────────────────────────────── */
-  function createQaTypingRow() {
-    const row = document.createElement('div');
-    row.className = 'msg-row from-ta';
-    const avatar = document.createElement('img');
-    avatar.className = 'msg-avatar';
-    avatar.src = AVATAR_SRC;
-    avatar.alt = '';
-    avatar.draggable = false;
-    row.appendChild(avatar);
-    const body = document.createElement('div');
-    body.className = 'msg-body';
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble bubble-ta typing-bubble';
-    const name = document.createElement('span');
-    name.className = 'typing-name';
-    name.textContent = '秦彻';
-    const text = document.createElement('span');
-    text.className = 'typing-text';
-    text.textContent = '正在翻字卡';
-    const dots = document.createElement('span');
-    dots.className = 'typing-dots';
-    for (let i = 0; i < 3; i++) dots.appendChild(document.createElement('i'));
-    bubble.appendChild(name);
-    bubble.appendChild(text);
-    bubble.appendChild(dots);
-    body.appendChild(bubble);
-    row.appendChild(body);
-    return row;
+  /* ── 自由造句（截字重造句） ───────────────────────────── */
+  let askDraftKind = 'choice';
+
+  function getReplyCards() {
+    return state.cards.filter(function (c) {
+      return c && typeof c.text === 'string' && c.text.trim() && !c.generated && c.category !== FREE_SENTENCE_CATEGORY;
+    });
+  }
+
+  function getCorpusCards() {
+    return getReplyCards().filter(function (c) {
+      const t = c.text;
+      return t.length >= 4 && t.length <= 60 &&
+        (t.match(/[\u4e00-\u9fff]/g) || []).length >= 4 &&
+        !/[“”"]/.test(t);
+    });
+  }
+
+  function getFreeSentenceSettings() {
+    const fs = state.freeSentence;
+    if (!fs || typeof fs !== 'object') {
+      return { enabled: FREE_DEFAULT.enabled, probability: FREE_DEFAULT.probability, style: FREE_DEFAULT.style };
+    }
+    const probability = Math.max(0, Math.min(100, Number(fs.probability) || 0));
+    return {
+      enabled: fs.enabled !== false,
+      probability: probability,
+      style: ['mix', 'tone', 'recall', 'replace'].includes(fs.style) ? fs.style : FREE_DEFAULT.style
+    };
+  }
+
+  function shouldTriggerFreeSentence() {
+    const fs = getFreeSentenceSettings();
+    if (!fs.enabled || fs.probability <= 0) return false;
+    if (!getCorpusCards().length) return false;
+    return Math.random() * 100 < fs.probability;
+  }
+
+  function freePick(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  function freeTokens(text) {
+    try {
+      if (!wordSegmenter) wordSegmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+      const out = [];
+      for (const part of wordSegmenter.segment(text)) {
+        out.push({ t: part.segment, word: !!part.isWordLike });
+      }
+      return out;
+    } catch (err) {
+      return Array.from(text).map(function (ch) {
+        return { t: ch, word: /[\u4e00-\u9fff]/.test(ch) };
+      });
+    }
+  }
+
+  function freeCleanEnd(text) {
+    return String(text).replace(/[，。！？、…～,\.!\?~\s]+$/g, '');
+  }
+
+  function freeAddFinal(text) {
+    const trimmed = String(text || '').trim().replace(/[，、,；;：:\s]+$/g, '');
+    if (!trimmed) return '';
+    if (/[。！？!?~～…]$/.test(trimmed)) return trimmed;
+    return trimmed + freePick(FREE_FINAL_PUNCT);
+  }
+
+  function freeClauses(text) {
+    const out = [];
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if ('，。！？；：,.!?;:'.includes(text[i])) {
+        out.push(text.slice(start, i + 1));
+        start = i + 1;
+      }
+    }
+    if (start < text.length) out.push(text.slice(start));
+    return out.filter(Boolean);
+  }
+
+  function freeRecall(source) {
+    const units = freeClauses(source);
+    const candidates = [];
+    for (let k = 1; k < units.length; k++) {
+      const prefix = units.slice(0, k).join('').replace(/[，、,；;：:\s]+$/g, '').trim();
+      if (prefix.length >= 4 && prefix !== source) candidates.push(prefix);
+    }
+    if (candidates.length) return freeAddFinal(freePick(candidates));
+    const toks = freeTokens(source);
+    const clean = freeCleanEnd(source);
+    const fallback = [];
+    let acc = '';
+    for (let i = 0; i < toks.length; i++) {
+      acc += toks[i].t;
+      if (i < toks.length - 1) {
+        const p = acc.replace(/[，、,；;：:\s]+$/g, '').trim();
+        if (p.length >= 4 && p.length < clean.length) fallback.push(p);
+      }
+    }
+    return fallback.length ? freeAddFinal(freePick(fallback)) : null;
+  }
+
+  function freeTone(source) {
+    const toks = freeTokens(source);
+    const clean = freeCleanEnd(source);
+    const roll = Math.random();
+    if (roll < 0.42) {
+      const suffix = freePick(FREE_SUFFIXES);
+      if (clean.length + suffix.length >= 4) return freeAddFinal(clean + suffix);
+    } else if (roll < 0.68) {
+      const gaps = [];
+      for (let i = 1; i < toks.length; i++) {
+        const a = toks[i - 1];
+        const b = toks[i];
+        if (a.word && b.word && /[\u4e00-\u9fff]/.test(a.t) && /[\u4e00-\u9fff]/.test(b.t) && b.t.length >= 2) gaps.push(i);
+      }
+      if (gaps.length) {
+        const gap = freePick(gaps);
+        const sep = Math.random() < 0.6 ? '，' : ' ';
+        return freeAddFinal(toks.slice(0, gap).map(function (x) { return x.t; }).join('') + sep + toks.slice(gap).map(function (x) { return x.t; }).join(''));
+      }
+    }
+    const units = freeClauses(source);
+    const prefixes = [];
+    for (let k = 1; k < units.length; k++) {
+      const raw = units.slice(0, k).join('');
+      if (raw.includes('“') || raw.includes('”') || /[：:]$/.test(raw)) continue;
+      const p = raw.replace(/[，、,；;：:\s]+$/g, '').trim();
+      if (p.length >= 2 && p.length < clean.length) prefixes.push(p);
+    }
+    if (prefixes.length) {
+      const prefix = freePick(prefixes);
+      const fill = freePick(FREE_FILLS);
+      const joiner = /[。！？!?~～…]$/.test(prefix) ? '' : '，';
+      return freeAddFinal(prefix + joiner + fill);
+    }
+    return freeAddFinal(clean + freePick(FREE_SUFFIXES));
+  }
+
+  function freeReplace(source, corpus) {
+    const toks = freeTokens(source);
+    const wordIdx = [];
+    toks.forEach(function (x, i) {
+      if (x.word && /[\u4e00-\u9fff]/.test(x.t)) wordIdx.push(i);
+    });
+    if (wordIdx.length < 2) return null;
+    const donors = corpus.filter(function (c) { return c.text !== source; });
+    if (!donors.length) return null;
+    const stopSingle = /^[的了着过吗呢吧啊哦呀嘛啦就都也还又很太最才只没不在是我你他她它这那哪谁把被让给和跟对为与于而及或但可要会能先得地之其此]$/;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const startIdx = freePick(wordIdx);
+      if (toks[startIdx].t.length === 1 && stopSingle.test(toks[startIdx].t)) continue;
+      let spanEnd = startIdx;
+      let taken = 0;
+      const wanted = 1 + (Math.random() < 0.35 ? 1 : 0);
+      for (let j = startIdx; j < toks.length && taken < wanted; j++) {
+        const x = toks[j];
+        if (x.word && /[\u4e00-\u9fff]/.test(x.t)) {
+          spanEnd = j;
+          taken++;
+        } else {
+          break;
+        }
+      }
+      const removed = toks.slice(startIdx, spanEnd + 1).map(function (x) { return x.t; }).join('');
+      const donor = freePick(donors);
+      const donorToks = freeTokens(donor.text);
+      const donorWords = [];
+      donorToks.forEach(function (x, i) {
+        if (x.word && /[\u4e00-\u9fff]/.test(x.t)) donorWords.push(i);
+      });
+      const donorLong = donorWords.filter(function (i) { return donorToks[i].t.length >= 2; });
+      const donorPool = donorLong.length ? donorLong : donorWords;
+      if (!donorPool.length) continue;
+      const di = freePick(donorPool);
+      let filler = donorToks[di].t;
+      if (Math.random() < 0.35 && di + 1 < donorToks.length && donorToks[di + 1].word && /[\u4e00-\u9fff]/.test(donorToks[di + 1].t) && donorToks[di + 1].t.length >= 2) {
+        filler += donorToks[di + 1].t;
+      }
+      if (filler === removed) continue;
+      const out = toks.slice(0, startIdx).map(function (x) { return x.t; }).join('') + filler + toks.slice(spanEnd + 1).map(function (x) { return x.t; }).join('');
+      if (out !== source && freeCleanEnd(out).length >= 3) return freeAddFinal(out);
+    }
+    return null;
+  }
+
+  function generateFreeSentence(styleOverride) {
+    const corpus = getCorpusCards();
+    if (!corpus.length) return null;
+    const existing = new Set(state.cards.map(function (c) { return c.text; }));
+    const requested = styleOverride || getFreeSentenceSettings().style;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const source = freePick(corpus).text;
+      const style = requested === 'mix' ? freePick(['tone', 'recall', 'replace']) : requested;
+      let out = null;
+      if (style === 'tone') out = freeTone(source);
+      else if (style === 'recall') out = freeRecall(source);
+      else out = freeReplace(source, corpus);
+      if (out && out !== source && !existing.has(out) && out.length <= 80 && (out.match(/[\u4e00-\u9fff]/g) || []).length >= 3) {
+        return { text: out, style: style, source: source };
+      }
+    }
+    return null;
+  }
+
+  function addGeneratedCard(text, style) {
+    const card = {
+      id: uid('card'),
+      text: text,
+      category: FREE_SENTENCE_CATEGORY,
+      fav: false,
+      createdAt: Date.now(),
+      generated: true
+    };
+    if (!state.categories.includes(FREE_SENTENCE_CATEGORY)) state.categories.push(FREE_SENTENCE_CATEGORY);
+    state.cards.unshift(card);
+    saveState();
+    return card;
+  }
+
+  function renderFreeSentenceSettings() {
+    const fs = getFreeSentenceSettings();
+    if (els.fsEnabled) els.fsEnabled.checked = fs.enabled;
+    if (els.fsProb && document.activeElement !== els.fsProb) els.fsProb.value = String(fs.probability);
+    if (els.fsStyle) els.fsStyle.value = fs.style;
+  }
+
+  function handleFsProbChange() {
+    const raw = String(els.fsProb.value || '').trim();
+    let n = Math.round(Number(raw));
+    if (raw === '' || !Number.isFinite(n)) n = getFreeSentenceSettings().probability;
+    n = Math.max(0, Math.min(100, n));
+    els.fsProb.value = String(n);
+    if (!state.freeSentence || typeof state.freeSentence !== 'object') state.freeSentence = { enabled: FREE_DEFAULT.enabled, probability: FREE_DEFAULT.probability, style: FREE_DEFAULT.style };
+    state.freeSentence.probability = n;
+    saveState();
+  }
+
+  function handleTryFreeSentence() {
+    if (!els.fsPreview) return;
+    const sample = generateFreeSentence(null);
+    if (!sample) {
+      els.fsPreview.textContent = '这次没造出来，再试一次吧。';
+      return;
+    }
+    els.fsPreview.textContent = '【' + FREE_STYLE_NAMES[sample.style] + '】' + sample.text;
+  }
+
+  /* ── 问问秦彻（问答卡片） ─────────────────────────────── */
+  function askDelay() {
+    return ASK_DELAY_MIN + Math.floor(Math.random() * (ASK_DELAY_MAX - ASK_DELAY_MIN + 1));
+  }
+
+  function createAskCard(m) {
+    const a = m.ask || {};
+    const card = document.createElement('div');
+    card.className = 'ask-card' + (a.status === 'answered' ? ' is-answered' : ' is-waiting') + (a.kind === 'multi' ? ' is-multi' : '');
+    card.dataset.askId = m.id;
+
+    const head = document.createElement('div');
+    head.className = 'ask-head';
+    const badge = document.createElement('span');
+    badge.className = 'ask-badge';
+    badge.textContent = '问问秦彻';
+    const stateEl = document.createElement('span');
+    stateEl.className = 'ask-state';
+    stateEl.textContent = a.status === 'answered' ? '已回答' : '等待秦彻回答…';
+    head.appendChild(badge);
+    head.appendChild(stateEl);
+    card.appendChild(head);
+
+    const question = document.createElement('p');
+    question.className = 'ask-q';
+    question.textContent = m.text || '';
+    card.appendChild(question);
+
+    if (a.kind === 'choice' || a.kind === 'multi') {
+      const opts = Array.isArray(a.opts) ? a.opts : [];
+      const picks = a.kind === 'multi'
+        ? (Array.isArray(a.picksIdx) ? a.picksIdx : [])
+        : (Number.isInteger(a.pickIdx) ? [a.pickIdx] : []);
+      const wrap = document.createElement('div');
+      wrap.className = 'ask-opts';
+      opts.forEach(function (optText, i) {
+        const picked = picks.includes(i);
+        const row = document.createElement('div');
+        row.className = 'ask-opt' + (picked ? ' picked' : '');
+        const letter = document.createElement('span');
+        letter.className = 'ask-letter';
+        letter.textContent = String.fromCharCode(65 + i);
+        const mark = document.createElement('span');
+        mark.className = 'ask-mark';
+        const text = document.createElement('span');
+        text.className = 'ask-opt-text';
+        text.textContent = optText;
+        row.appendChild(letter);
+        row.appendChild(mark);
+        row.appendChild(text);
+        if (picked) {
+          const check = document.createElement('span');
+          check.className = 'ask-check';
+          check.textContent = '✓';
+          row.appendChild(check);
+        }
+        wrap.appendChild(row);
+      });
+      card.appendChild(wrap);
+    } else if (a.kind === 'score' || a.kind === 'wish') {
+      const label = a.kind === 'wish' ? '意愿度' : '满意度';
+      const score = a.status === 'answered' ? Math.max(0, Math.min(10, Number(a.score) || 0)) : 0;
+      const scale = document.createElement('div');
+      scale.className = 'ask-score';
+      scale.setAttribute('role', 'img');
+      scale.setAttribute('aria-label', score ? label + ' ' + score + ' 分（满分 10 分）' : label + '打分尺（满分 10 分）');
+      for (let i = 1; i <= 10; i++) {
+        const cell = document.createElement('span');
+        cell.className = 'ask-score-cell' + (score >= i ? ' lit' : '');
+        cell.textContent = String(i);
+        scale.appendChild(cell);
+      }
+      card.appendChild(scale);
+    }
+
+    if (a.status === 'answered') {
+      let noteText = '';
+      if (a.kind === 'choice') {
+        noteText = '秦彻选了「' + (a.pick || '') + '」';
+      } else if (a.kind === 'multi') {
+        noteText = '秦彻勾了' + (Array.isArray(a.picks) ? a.picks.map(function (p) { return '「' + p + '」'; }).join('') : '');
+      } else if (a.kind === 'score' || a.kind === 'wish') {
+        noteText = '秦彻给了 ' + (Number(a.score) || 0) + ' 分' + (a.kind === 'wish' ? '意愿度' : '满意度');
+      } else if (a.kind === 'text') {
+        noteText = a.parts && a.parts.length ? '秦彻用 ' + a.parts.length + ' 张字卡回复了你' : '秦彻翻了翻字卡，什么也没找到。';
+      }
+      if (noteText) {
+        const note = document.createElement('div');
+        note.className = 'ask-note';
+        note.textContent = noteText;
+        card.appendChild(note);
+      }
+      if (a.kind === 'text' && Array.isArray(a.parts) && a.parts.length) {
+        const parts = document.createElement('div');
+        parts.className = 'ask-parts';
+        a.parts.forEach(function (part) {
+          const chip = document.createElement('span');
+          chip.className = 'ask-part';
+          chip.textContent = part;
+          parts.appendChild(chip);
+        });
+        card.appendChild(parts);
+      }
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'ask-foot';
+    const time = document.createElement('span');
+    time.textContent = formatTime(m.ts);
+    foot.appendChild(time);
+    card.appendChild(foot);
+    return card;
   }
 
   function renderQa() {
+    const asks = chat.messages.filter(function (m) { return m.type === 'ask' && m.ask; });
     els.qaEntries.textContent = '';
-    qa.entries.forEach(function (entry) {
+    asks.forEach(function (m) {
       const wrap = document.createElement('div');
       wrap.className = 'qa-entry';
-      wrap.dataset.id = entry.id;
-
-      const qRow = document.createElement('div');
-      qRow.className = 'msg-row from-me';
-      const qBody = document.createElement('div');
-      qBody.className = 'msg-body';
-      const qBubble = document.createElement('div');
-      qBubble.className = 'bubble bubble-me';
-      qBubble.textContent = entry.question;
-      const qMeta = document.createElement('div');
-      qMeta.className = 'msg-meta';
-      const qTime = document.createElement('span');
-      qTime.textContent = formatTime(entry.ts);
-      const qCat = document.createElement('span');
-      qCat.className = 'msg-cat';
-      qCat.textContent = '我的问题';
-      qMeta.appendChild(qTime);
-      qMeta.appendChild(qCat);
-      qBody.appendChild(qBubble);
-      qBody.appendChild(qMeta);
-      qRow.appendChild(qBody);
-      wrap.appendChild(qRow);
-
-      if (entry.answer) {
-        wrap.appendChild(createMessageRow({
-          from: 'ta',
-          text: entry.answer.text,
-          category: entry.answer.category,
-          ts: entry.answer.ts
-        }));
-      } else {
-        wrap.appendChild(createQaTypingRow());
-      }
+      wrap.appendChild(createAskCard(m));
       els.qaEntries.appendChild(wrap);
     });
-    els.qaEmpty.classList.toggle('is-hidden', qa.entries.length > 0);
+    els.qaEmpty.classList.toggle('is-hidden', asks.length > 0);
   }
 
-  function scheduleQaAnswer(delay) {
-    if (!qa.pendingId) return;
-    if (qaTimer) clearTimeout(qaTimer);
-    qaTimer = setTimeout(deliverQaAnswer, delay);
+  function clearAllAskTimers() {
+    askTimers.forEach(function (timer) { clearTimeout(timer); });
+    askTimers.clear();
   }
 
-  function askQuestion(text) {
-    const clean = String(text || '').trim();
-    if (!clean) return false;
-    if (!state.cards.length) {
-      showToast('字卡库是空的，先去写几张字卡吧');
-      return false;
-    }
-    if (qa.pendingId) {
-      showToast('他还在翻上一张字卡，等一下再问吧');
-      return false;
-    }
-    const entry = {
-      id: uid('qa'),
-      question: clean.slice(0, MAX_QUESTION_LENGTH),
-      ts: Date.now(),
-      answer: null
-    };
-    qa.entries.push(entry);
-    qa.pendingId = entry.id;
-    saveQa();
-    renderQa();
-    scrollQaToBottom(true);
-    scheduleQaAnswer(replyDelay());
-    return true;
+  function scheduleAskTimer(msg) {
+    if (!msg || msg.type !== 'ask' || !msg.ask || msg.ask.status !== 'waiting') return;
+    const old = askTimers.get(msg.id);
+    if (old) clearTimeout(old);
+    const dueAt = Number(msg.ask.dueAt) || (Date.now() + ASK_DELAY_MIN);
+    const wait = Math.max(180, dueAt - Date.now());
+    const timer = setTimeout(function () {
+      askTimers.delete(msg.id);
+      deliverAskAnswer(msg.id);
+    }, wait);
+    askTimers.set(msg.id, timer);
   }
 
-  function deliverQaAnswer() {
-    qaTimer = null;
-    if (!qa.pendingId) return;
-    const entry = qa.entries.find(function (e) { return e.id === qa.pendingId; });
-    if (!entry) {
-      qa.pendingId = null;
-      saveQa();
-      renderQa();
-      return;
-    }
-    const card = pickRandomCard();
-    if (!card) {
-      entry.answer = {
-        text: '字卡库是空的，先去「字卡库」写几张字卡，我才有话回你。',
-        category: '提示',
-        ts: Date.now(),
-        system: true
-      };
+  function scheduleAllAsks() {
+    clearAllAskTimers();
+    let changed = false;
+    chat.messages.forEach(function (m) {
+      if (!m || m.type !== 'ask' || !m.ask || m.ask.status !== 'waiting') return;
+      if (!Number.isFinite(Number(m.ask.dueAt)) || !m.ask.dueAt) {
+        m.ask.dueAt = Date.now() + ASK_DELAY_MIN;
+        changed = true;
+      }
+      scheduleAskTimer(m);
+    });
+    if (changed) saveChat();
+  }
+
+  function deliverAskAnswer(id) {
+    const msg = chat.messages.find(function (m) { return m.id === id; });
+    if (!msg || msg.type !== 'ask' || !msg.ask || msg.ask.status !== 'waiting') return;
+    const a = msg.ask;
+    if (a.kind === 'choice') {
+      const idx = a.opts && a.opts.length ? Math.floor(Math.random() * a.opts.length) : -1;
+      if (idx >= 0) {
+        a.pickIdx = idx;
+        a.pick = a.opts[idx];
+      }
+    } else if (a.kind === 'multi') {
+      const bag = (a.opts || []).map(function (o, i) { return { o: o, i: i }; });
+      const lo = Math.min(2, bag.length);
+      const cap = Math.max(lo, Math.min(bag.length, Number(a.pickMax) || 3));
+      const want = lo + Math.floor(Math.random() * (cap - lo + 1));
+      const picks = [];
+      const picksIdx = [];
+      for (let i = 0; i < want && bag.length; i++) {
+        const it = bag.splice(Math.floor(Math.random() * bag.length), 1)[0];
+        picks.push(it.o);
+        picksIdx.push(it.i);
+      }
+      a.picks = picks;
+      a.picksIdx = picksIdx;
+    } else if (a.kind === 'score' || a.kind === 'wish') {
+      a.score = 1 + Math.floor(Math.random() * 10);
+    } else if (a.kind === 'text') {
+      const bag = getReplyCards().slice();
+      const want = Math.min(bag.length, 1 + Math.floor(Math.random() * Math.min(8, bag.length)));
+      const picked = [];
+      for (let i = 0; i < want && bag.length; i++) {
+        picked.push(bag.splice(Math.floor(Math.random() * bag.length), 1)[0]);
+      }
+      a.parts = picked.map(function (c) { return c.text; });
     } else {
-      entry.answer = {
-        text: card.text,
-        category: card.category,
-        cardId: card.id,
-        ts: Date.now()
-      };
+      return;
     }
-    qa.pendingId = null;
-    saveQa();
+    a.status = 'answered';
+    a.answeredAt = Date.now();
+    saveChat();
+    renderMessages();
     renderQa();
-    scrollQaToBottom(true);
+    if (currentView === 'chat') scrollToBottom(true);
+    else if (currentView === 'qa') scrollQaToBottom(true);
   }
 
-  function renderSavedQuestions() {
-    els.qaQuestionChips.textContent = '';
-    if (!state.questions.length) {
-      els.qaSavedHint.textContent = '还没有保存的问题';
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'qa-qchip add';
-      add.innerHTML = '<svg aria-hidden="true"><use href="#i-plus"></use></svg>';
-      const span = document.createElement('span');
-      span.textContent = '保存一个问题';
-      add.appendChild(span);
-      add.addEventListener('click', openQuestionDialog);
-      els.qaQuestionChips.appendChild(add);
-      return;
-    }
-    els.qaSavedHint.textContent = '点一下，他就随机回答';
-    state.questions.forEach(function (q) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'qa-qchip';
-      chip.title = q.text;
-      chip.innerHTML = '<svg aria-hidden="true"><use href="#i-help"></use></svg>';
-      const span = document.createElement('span');
-      span.textContent = q.text;
-      chip.appendChild(span);
-      chip.addEventListener('click', function () {
-        if (askQuestion(q.text)) scrollQaToBottom(true);
-      });
-      els.qaQuestionChips.appendChild(chip);
+  function setAskKind(kind) {
+    if (!ASK_KINDS.includes(kind)) kind = 'choice';
+    askDraftKind = kind;
+    els.askKindButtons.forEach(function (btn) {
+      const active = btn.dataset.kind === kind;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    if (els.askKindHint) els.askKindHint.textContent = ASK_KIND_HINTS[kind] || '';
+    const needsOptions = kind === 'choice' || kind === 'multi';
+    if (els.askOptsBox) els.askOptsBox.classList.toggle('is-hidden', !needsOptions);
+    if (els.askPickMaxBox) els.askPickMaxBox.classList.toggle('is-hidden', kind !== 'multi');
+    if (els.askOptsError) hideError(els.askOptsError);
+    if (els.askGeneralError) hideError(els.askGeneralError);
   }
 
-  function updateQuestionCount() {
-    if (els.questionCount) els.questionCount.textContent = els.questionText.value.length + ' 字';
+  function openAskDialog() {
+    if (els.askDialog.open) return;
+    if (els.askQuestionInput) els.askQuestionInput.value = '';
+    if (els.askOptsInput) els.askOptsInput.value = '';
+    if (els.askPickMaxInput) els.askPickMaxInput.value = '3';
+    hideError(els.askQuestionError);
+    hideError(els.askOptsError);
+    hideError(els.askGeneralError);
+    setAskKind('choice');
+    els.askDialog.showModal();
+    setTimeout(function () { els.askQuestionInput.focus(); }, 40);
   }
 
-  function resetQuestionForm() {
-    editingQuestionId = null;
-    els.questionDialogEyebrow.textContent = 'QUESTION LIBRARY';
-    els.questionDialogTitle.textContent = '我的问题库';
-    els.questionTextLabel.textContent = '新增问题';
-    els.questionText.value = '';
-    els.questionText.placeholder = '写一个想问秦彻的问题，比如：今天有没有想我？';
-    els.questionHint.textContent = '可以一次写多个，每行一个问题。';
-    els.questionSaveBtn.textContent = '保存到问题库';
-    els.questionCancelEdit.classList.add('is-hidden');
-    hideError(els.questionError);
-    updateQuestionCount();
-  }
-
-  function openQuestionDialog() {
-    resetQuestionForm();
-    renderQuestionList();
-    if (!els.questionDialog.open) els.questionDialog.showModal();
-    setTimeout(function () { els.questionText.focus(); }, 40);
-  }
-
-  function renderQuestionList() {
-    const list = state.questions || [];
-    els.questionList.textContent = '';
-    els.questionListCount.textContent = String(list.length);
-    els.questionEmpty.classList.toggle('is-hidden', list.length > 0);
-    list.forEach(function (q) {
-      const item = document.createElement('div');
-      item.className = 'q-list-item';
-      const text = document.createElement('p');
-      text.className = 'q-list-text';
-      text.textContent = q.text;
-      const actions = document.createElement('div');
-      actions.className = 'q-list-actions';
-      const edit = iconButton('edit', 'i-edit', '编辑问题');
-      edit.addEventListener('click', function () { startEditQuestion(q); });
-      const del = iconButton('delete', 'i-trash', '删除问题');
-      del.addEventListener('click', function () { deleteQuestion(q); });
-      actions.appendChild(edit);
-      actions.appendChild(del);
-      item.appendChild(text);
-      item.appendChild(actions);
-      els.questionList.appendChild(item);
-    });
-  }
-
-  function startEditQuestion(q) {
-    editingQuestionId = q.id;
-    els.questionDialogEyebrow.textContent = 'EDIT QUESTION';
-    els.questionDialogTitle.textContent = '编辑问题';
-    els.questionTextLabel.textContent = '修改问题';
-    els.questionText.value = q.text;
-    els.questionText.placeholder = '修改这个问题…';
-    els.questionHint.textContent = '修改后点保存，这条问题会被更新。';
-    els.questionSaveBtn.textContent = '保存修改';
-    els.questionCancelEdit.classList.remove('is-hidden');
-    hideError(els.questionError);
-    updateQuestionCount();
-    els.questionText.focus();
-    els.questionText.setSelectionRange(els.questionText.value.length, els.questionText.value.length);
-  }
-
-  function cancelEditQuestion() {
-    resetQuestionForm();
-    els.questionText.focus();
-  }
-
-  function handleQuestionSubmit(event) {
+  function handleAskSubmit(event) {
     event.preventDefault();
-    hideError(els.questionError);
-    const raw = els.questionText.value;
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      showError(els.questionError, '写一个问题再保存吧');
-      els.questionText.focus();
+    hideError(els.askQuestionError);
+    hideError(els.askOptsError);
+    hideError(els.askGeneralError);
+    const question = els.askQuestionInput.value.trim();
+    if (!question) {
+      showError(els.askQuestionError, '先写下想问秦彻的话吧');
+      els.askQuestionInput.focus();
       return;
     }
-
-    if (editingQuestionId) {
-      const text = trimmed.replace(/\s*\n+\s*/g, ' ');
-      if (text.length > MAX_QUESTION_LENGTH) {
-        showError(els.questionError, '问题最多 ' + MAX_QUESTION_LENGTH + ' 个字');
-        els.questionText.focus();
+    if (question.length > 60) {
+      showError(els.askQuestionError, '问题最多 60 个字');
+      return;
+    }
+    const kind = askDraftKind;
+    let opts = null;
+    let pickMax = null;
+    if (kind === 'choice' || kind === 'multi') {
+      const rawLines = els.askOptsInput.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      const unique = [];
+      rawLines.forEach(function (line) { if (!unique.includes(line)) unique.push(line); });
+      if (unique.length < ASK_MIN_OPTIONS) {
+        showError(els.askOptsError, '至少要有 ' + ASK_MIN_OPTIONS + ' 个答案，每行一个');
+        els.askOptsInput.focus();
         return;
       }
-      const question = state.questions.find(function (q) { return q.id === editingQuestionId; });
-      if (!question) {
-        showToast('这个问题好像已经被删掉了');
-        resetQuestionForm();
-        renderQuestionList();
+      if (unique.length > ASK_MAX_OPTIONS) {
+        showError(els.askOptsError, '最多 ' + ASK_MAX_OPTIONS + ' 个答案，请删掉多余的 ' + (unique.length - ASK_MAX_OPTIONS) + ' 个');
+        els.askOptsInput.focus();
         return;
       }
-      if (state.questions.some(function (q) { return q.id !== question.id && q.text === text; })) {
-        showError(els.questionError, '问题库里已经有同样的问题了');
+      if (unique.some(function (x) { return x.length > 20; })) {
+        showError(els.askOptsError, '每个答案最多 20 个字');
+        els.askOptsInput.focus();
         return;
       }
-      question.text = text;
-      question.updatedAt = Date.now();
-      saveState();
-      resetQuestionForm();
-      renderSavedQuestions();
-      renderQuestionList();
-      showToast('问题已更新');
-      return;
-    }
-
-    const lines = trimmed.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-    if (!lines.length) {
-      showError(els.questionError, '写一个问题再保存吧');
-      return;
-    }
-    if (lines.length > MAX_QUESTION_BULK) {
-      showError(els.questionError, '一次最多添加 ' + MAX_QUESTION_BULK + ' 个问题，分几次来吧');
-      return;
-    }
-    const tooLong = lines.find(function (line) { return line.length > MAX_QUESTION_LENGTH; });
-    if (tooLong) {
-      showError(els.questionError, '有一个问题超过 ' + MAX_QUESTION_LENGTH + ' 个字了，精简一下再试');
-      els.questionText.focus();
-      return;
-    }
-    const existing = new Set(state.questions.map(function (q) { return q.text; }));
-    const seen = new Set();
-    const fresh = [];
-    let skipped = 0;
-    lines.forEach(function (line) {
-      if (existing.has(line) || seen.has(line)) {
-        skipped += 1;
-        return;
+      opts = unique;
+      if (kind === 'multi') {
+        const raw = els.askPickMaxInput.value.trim();
+        const n = Number(raw);
+        if (!Number.isFinite(n) || Math.round(n) !== n || n < 2 || n > ASK_MAX_PICK) {
+          showError(els.askGeneralError, '「最多选几个」请填 2～' + ASK_MAX_PICK + ' 的整数');
+          els.askPickMaxInput.focus();
+          return;
+        }
+        pickMax = Math.round(n);
       }
-      seen.add(line);
-      fresh.push(line);
-    });
-    if (!fresh.length) {
-      showError(els.questionError, '这些问题都已经在问题库里了，没有新增');
+    }
+    if (kind === 'text' && !getReplyCards().length) {
+      showError(els.askGeneralError, '字卡库是空的，文字题需要字卡库里的字卡来回答');
       return;
     }
-    const base = Date.now();
-    const newQuestions = fresh.map(function (text, i) {
-      return { id: uid('q'), text: text, createdAt: base + i };
-    });
-    state.questions = newQuestions.concat(state.questions);
-    saveState();
-    resetQuestionForm();
-    renderSavedQuestions();
-    renderQuestionList();
-    showToast(skipped > 0 ? '添加了 ' + newQuestions.length + ' 个问题，跳过 ' + skipped + ' 个重复的' : '添加了 ' + newQuestions.length + ' 个问题');
-    els.questionText.focus();
-  }
-
-  async function deleteQuestion(question) {
-    const preview = question.text.length > 48 ? question.text.slice(0, 48) + '…' : question.text;
-    const ok = await askConfirm({
-      title: '删除这个问题？',
-      message: '「' + preview + '」会从问题库里删除。已经问过并保存的问答记录不受影响。',
-      okLabel: '删除'
-    });
-    if (!ok) return;
-    state.questions = (state.questions || []).filter(function (q) { return q.id !== question.id; });
-    if (editingQuestionId === question.id) resetQuestionForm();
-    saveState();
-    renderSavedQuestions();
-    renderQuestionList();
-    showToast('问题已删除');
-  }
-
-  function renderQuestionPicker() {
-    const list = state.questions || [];
-    els.questionPickerList.textContent = '';
-    els.questionPickerEmpty.classList.toggle('is-hidden', list.length > 0);
-    list.forEach(function (q) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'picker-item';
-      btn.innerHTML = '<span class="q-icon" aria-hidden="true"><svg><use href="#i-help"></use></svg></span>';
-      const text = document.createElement('span');
-      text.className = 'q-text';
-      text.textContent = q.text;
-      btn.appendChild(text);
-      btn.addEventListener('click', function () {
-        if (els.questionPickerDialog.open) els.questionPickerDialog.close();
-        sendUserMessage(q.text);
-      });
-      els.questionPickerList.appendChild(btn);
-    });
-  }
-
-  function openQuestionPicker() {
-    renderQuestionPicker();
-    if (!els.questionPickerDialog.open) els.questionPickerDialog.showModal();
+    const now = Date.now();
+    const ask = {
+      kind: kind,
+      status: 'waiting',
+      askedAt: now,
+      dueAt: now + askDelay()
+    };
+    if (opts) {
+      ask.opts = opts;
+      if (pickMax) ask.pickMax = pickMax;
+    }
+    const msg = {
+      id: uid('msg'),
+      from: 'me',
+      type: 'ask',
+      text: question,
+      ask: ask,
+      ts: now
+    };
+    chat.messages.push(msg);
+    saveChat();
+    els.askDialog.close();
+    renderMessages();
+    renderQa();
+    scheduleAskTimer(msg);
+    if (currentView === 'chat') scrollToBottom(true);
+    else if (currentView === 'qa') scrollQaToBottom(true);
+    showToast('问题已经发给他了');
   }
 
   /* ── 字卡库渲染 ─────────────────────────────────────────── */
@@ -1822,6 +2075,8 @@
 
   /* ── 备份 / 导入 / 清空 / 恢复默认 ───────────────────────── */
   function openDataDialog() {
+    renderFreeSentenceSettings();
+    if (els.fsPreview) els.fsPreview.textContent = '语料来自你的字卡库（不含「自由造句」分类）';
     els.dataDialog.showModal();
   }
 
@@ -1829,11 +2084,10 @@
     try {
       const backup = {
         app: 'N109-chezika',
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         state: JSON.parse(JSON.stringify(state)),
-        chat: JSON.parse(JSON.stringify(chat)),
-        qa: JSON.parse(JSON.stringify(qa))
+        chat: JSON.parse(JSON.stringify(chat))
       };
       const now = new Date();
       const filename = '彻字卡-备份-' + now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1882,13 +2136,13 @@
         return;
       }
       const nextChat = normalizeChat(data.chat);
-      const nextQa = normalizeQa(data.qa);
       nextState.recentCardIds = (nextState.recentCardIds || []).filter(function (id) {
         return nextState.cards.some(function (c) { return c.id === id; });
       });
+      const nextAskCount = nextChat.messages.filter(function (m) { return m.type === 'ask' && m.ask; }).length;
       const ok = await askConfirm({
         title: '导入这份备份？',
-        message: '备份里有 ' + nextState.cards.length + ' 张字卡、' + nextState.categories.length + ' 个分类、' + nextState.questions.length + ' 个问题、' + nextQa.entries.length + ' 条问答记录。\n导入会覆盖当前所有字卡、分类、问题库、问答记录、自建表情和聊天记录。',
+        message: '备份里有 ' + nextState.cards.length + ' 张字卡、' + nextState.categories.length + ' 个分类、' + nextAskCount + ' 张问答卡片。\n导入会覆盖当前所有字卡、分类、自建表情、设置和聊天/问答记录。',
         okLabel: '导入并覆盖'
       });
       if (!ok) return;
@@ -1901,31 +2155,26 @@
         clearTimeout(pokeTimer);
         pokeTimer = null;
       }
-      if (qaTimer) {
-        clearTimeout(qaTimer);
-        qaTimer = null;
-      }
+      clearAllAskTimers();
       state = nextState;
       chat = nextChat;
-      qa = nextQa;
       currentFilter = '全部';
       searchText = '';
       els.searchInput.value = '';
       saveState();
       saveChat();
-      saveQa();
       renderLibrary();
       renderMessages();
       renderQa();
-      renderSavedQuestions();
+      renderFreeSentenceSettings();
       if (chat.pending > 0) scheduleReply(replyDelay());
       if (chat.pokePending > 0) schedulePokeReply(replyDelay());
-      if (qa.pendingId) scheduleQaAnswer(replyDelay());
+      scheduleAllAsks();
       updateTypingState();
       scrollToBottom(false);
       scrollQaToBottom(false);
       if (els.dataDialog.open) els.dataDialog.close();
-      showToast('备份已导入，' + state.cards.length + ' 张字卡、' + state.questions.length + ' 个问题都回来了');
+      showToast('备份已导入，' + state.cards.length + ' 张字卡都回来了');
     } catch (err) {
       console.warn('[彻字卡] 导入失败', err);
       showToast('导入失败了，文件可能损坏了');
@@ -1949,28 +2198,36 @@
       clearTimeout(pokeTimer);
       pokeTimer = null;
     }
+    clearAllAskTimers();
     chat = defaultChat();
     saveChat();
     updateTypingState();
     renderMessages();
+    renderQa();
     scrollToBottom(false);
     if (els.dataDialog.open) els.dataDialog.close();
     showToast('传讯记录已清空');
   }
 
   async function handleClearQa() {
+    const count = chat.messages.filter(function (m) { return m.type === 'ask' && m.ask; }).length;
     const ok = await askConfirm({
       title: '清空问答记录？',
-      message: '问答页里的提问和回答会全部清空。\n字卡库、问题库和传讯记录不会受影响。',
+      message: '「问问秦彻」的问答卡片会全部清空（共 ' + count + ' 张），普通聊天消息和字卡库不受影响。',
       okLabel: '清空问答'
     });
     if (!ok) return;
-    if (qaTimer) {
-      clearTimeout(qaTimer);
-      qaTimer = null;
-    }
-    qa = defaultQa();
-    saveQa();
+    const ids = new Set(chat.messages.filter(function (m) { return m.type === 'ask' && m.ask; }).map(function (m) { return m.id; }));
+    ids.forEach(function (id) {
+      const timer = askTimers.get(id);
+      if (timer) {
+        clearTimeout(timer);
+        askTimers.delete(id);
+      }
+    });
+    chat.messages = chat.messages.filter(function (m) { return !(m.type === 'ask' && m.ask); });
+    saveChat();
+    renderMessages();
     renderQa();
     scrollQaToBottom(false);
     if (els.dataDialog.open) els.dataDialog.close();
@@ -1980,15 +2237,16 @@
   async function handleResetCards() {
     const ok = await askConfirm({
       title: '恢复默认字卡？',
-      message: '你添加和修改过的字卡会被替换成最初的 99 张默认字卡。\n问题库、传讯记录、问答记录和自建表情会保留。\n\n如果舍不得，先导出一份备份吧。',
+      message: '你添加和修改过的字卡（包括自由造句生成的字卡）会被替换成最初的 99 张默认字卡。\n传讯记录、问答卡片、自建表情和自由造句设置会保留。\n\n如果舍不得，先导出一份备份吧。',
       okLabel: '恢复默认'
     });
     if (!ok) return;
-    const keptQuestions = state.questions || [];
     const keptStickers = state.stickers || [];
+    const keptFreeSentence = state.freeSentence;
     state = createSeedState();
-    state.questions = keptQuestions;
     state.stickers = keptStickers;
+    if (keptFreeSentence && typeof keptFreeSentence === 'object') state.freeSentence = keptFreeSentence;
+    renderFreeSentenceSettings();
     currentFilter = '全部';
     searchText = '';
     els.searchInput.value = '';
@@ -2015,11 +2273,7 @@
       renderLibrary();
     } else if (view === 'qa') {
       renderQa();
-      renderSavedQuestions();
       scrollQaToBottom(false);
-      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
-        setTimeout(function () { els.qaInput.focus(); }, 60);
-      }
     } else {
       scrollToBottom(false);
       if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
@@ -2059,30 +2313,22 @@
     els.drawBtn.addEventListener('click', drawOne);
     els.pokeBtn.addEventListener('click', performPoke);
     els.chatStickerBtn.addEventListener('click', openStickerDialog);
-    els.chatPickerBtn.addEventListener('click', openQuestionPicker);
+    els.chatPickerBtn.addEventListener('click', openAskDialog);
 
     // 问答
-    els.qaForm.addEventListener('submit', function (event) {
-      event.preventDefault();
-      const text = els.qaInput.value;
-      if (!text.trim()) {
-        els.qaInput.focus();
-        return;
-      }
-      if (askQuestion(text)) els.qaInput.value = '';
-      els.qaInput.focus();
+    els.qaAskOpenBtn.addEventListener('click', openAskDialog);
+    els.askForm.addEventListener('submit', handleAskSubmit);
+    els.askKindButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () { setAskKind(btn.dataset.kind); });
     });
-    els.manageQuestionsBtn.addEventListener('click', openQuestionDialog);
-    els.questionForm.addEventListener('submit', handleQuestionSubmit);
-    els.questionText.addEventListener('input', function () {
-      updateQuestionCount();
-      if (!els.questionError.hidden) hideError(els.questionError);
+    els.askQuestionInput.addEventListener('input', function () {
+      if (!els.askQuestionError.hidden) hideError(els.askQuestionError);
     });
-    els.questionCancelEdit.addEventListener('click', cancelEditQuestion);
-    els.goQaFromPicker.addEventListener('click', function () {
-      if (els.questionPickerDialog.open) els.questionPickerDialog.close();
-      switchView('qa');
-      openQuestionDialog();
+    els.askOptsInput.addEventListener('input', function () {
+      if (!els.askOptsError.hidden) hideError(els.askOptsError);
+    });
+    els.askPickMaxInput.addEventListener('input', function () {
+      if (!els.askGeneralError.hidden) hideError(els.askGeneralError);
     });
     els.uploadStickerBtn.addEventListener('click', function () { els.stickerFile.click(); });
     els.stickerFile.addEventListener('change', handleStickerUpload);
@@ -2138,7 +2384,7 @@
         if (dialog && dialog.open) dialog.close();
       });
     });
-    [els.cardDialog, els.bulkDialog, els.dataDialog, els.questionDialog, els.questionPickerDialog, els.stickerDialog].forEach(function (dialog) {
+    [els.cardDialog, els.bulkDialog, els.dataDialog, els.askDialog, els.stickerDialog].forEach(function (dialog) {
       dialog.addEventListener('click', function (event) {
         if (event.target === dialog) dialog.close();
       });
@@ -2167,6 +2413,24 @@
     els.clearChatBtn.addEventListener('click', handleClearChat);
     els.clearQaBtn.addEventListener('click', handleClearQa);
     els.resetCardsBtn.addEventListener('click', handleResetCards);
+    els.fsEnabled.addEventListener('change', function () {
+      if (!state.freeSentence || typeof state.freeSentence !== 'object') {
+        state.freeSentence = { enabled: FREE_DEFAULT.enabled, probability: FREE_DEFAULT.probability, style: FREE_DEFAULT.style };
+      }
+      state.freeSentence.enabled = els.fsEnabled.checked;
+      saveState();
+      showToast(els.fsEnabled.checked ? '自由造句已开启' : '自由造句已关闭');
+    });
+    els.fsProb.addEventListener('change', handleFsProbChange);
+    els.fsStyle.addEventListener('change', function () {
+      if (!state.freeSentence || typeof state.freeSentence !== 'object') {
+        state.freeSentence = { enabled: FREE_DEFAULT.enabled, probability: FREE_DEFAULT.probability, style: FREE_DEFAULT.style };
+      }
+      state.freeSentence.style = els.fsStyle.value;
+      saveState();
+      showToast('造句手法：' + (FREE_STYLE_NAMES[els.fsStyle.value] || '混合模式'));
+    });
+    els.fsTryBtn.addEventListener('click', handleTryFreeSentence);
 
     // 全局：输入中按 Esc 关闭弹窗交给浏览器；这里防止拖拽文件到页面时跳走
     window.addEventListener('dragover', function (event) { event.preventDefault(); });
@@ -2190,11 +2454,10 @@
   function init() {
     state = loadState();
     chat = loadChat();
-    qa = loadQa();
     renderMessages();
     renderQa();
-    renderSavedQuestions();
     renderLibrary();
+    renderFreeSentenceSettings();
     bindEvents();
 
     const initialView = location.hash.replace('#', '');
@@ -2205,7 +2468,7 @@
       scheduleReply(600);
     }
     if (chat.pokePending > 0) schedulePokeReply(600);
-    if (qa.pendingId) scheduleQaAnswer(600);
+    scheduleAllAsks();
     updateTypingState();
     scrollToBottom(false);
     registerServiceWorker();
